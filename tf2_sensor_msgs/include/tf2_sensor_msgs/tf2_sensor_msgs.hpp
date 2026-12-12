@@ -57,6 +57,8 @@
 #include "sensor_msgs/msg/point_cloud2.hpp"
 #include "sensor_msgs/point_cloud2_iterator.hpp"
 
+#include "tf2_sensor_msgs/impl/typed_sensor.hpp"
+
 namespace tf2
 {
 
@@ -118,17 +120,23 @@ void doTransform(
   sensor_msgs::PointCloud2Iterator<float> y_out(p_out, std::string("y"));
   sensor_msgs::PointCloud2Iterator<float> z_out(p_out, std::string("z"));
 
-  Eigen::Vector3f point;
+  // The points [m] rotate and translate, the normals only rotate.
+  namespace typed = tf2::impl::typed_sensor;
+  const auto rotation = typed::rotation_of<typed::Rotation<typed::Length>>(t.linear());
+  const auto origin = typed::vector_of<typed::Length>(
+    t.translation().x(), t.translation().y(), t.translation().z());
 
   if (!normals) {
     for (; x_in != x_in.end(); ++x_in, ++y_in, ++z_in, ++x_out, ++y_out, ++z_out) {
-      point = t * Eigen::Vector3f(*x_in, *y_in, *z_in);
-      *x_out = point.x();
-      *y_out = point.y();
-      *z_out = point.z();
+      const typed::Vector<typed::Length> point{
+        rotation * typed::vector_of<typed::Length>(*x_in, *y_in, *z_in) + origin};
+      *x_out = typed::value_of<0>(point);
+      *y_out = typed::value_of<1>(point);
+      *z_out = typed::value_of<2>(point);
     }
   } else {
-    Eigen::Vector3f normal;
+    const auto normal_rotation =
+      typed::rotation_of<typed::Rotation<typed::Direction>>(r.linear());
     sensor_msgs::PointCloud2ConstIterator<float> x_n_in(p_in, std::string("normal_x"));
     sensor_msgs::PointCloud2ConstIterator<float> y_n_in(p_in, std::string("normal_y"));
     sensor_msgs::PointCloud2ConstIterator<float> z_n_in(p_in, std::string("normal_z"));
@@ -140,14 +148,16 @@ void doTransform(
       ++x_in, ++y_in, ++z_in, ++x_out, ++y_out, ++z_out,
       ++x_n_in, ++y_n_in, ++z_n_in, ++x_n_out, ++y_n_out, ++z_n_out)
     {
-      point = t * Eigen::Vector3f(*x_in, *y_in, *z_in);
-      normal = r * Eigen::Vector3f(*x_n_in, *y_n_in, *z_n_in);
-      *x_out = point.x();
-      *y_out = point.y();
-      *z_out = point.z();
-      *x_n_out = normal.x();
-      *y_n_out = normal.y();
-      *z_n_out = normal.z();
+      const typed::Vector<typed::Length> point{
+        rotation * typed::vector_of<typed::Length>(*x_in, *y_in, *z_in) + origin};
+      const typed::Vector<typed::Direction> normal{
+        normal_rotation * typed::vector_of<typed::Direction>(*x_n_in, *y_n_in, *z_n_in)};
+      *x_out = typed::value_of<0>(point);
+      *y_out = typed::value_of<1>(point);
+      *z_out = typed::value_of<2>(point);
+      *x_n_out = typed::value_of<0>(normal);
+      *y_n_out = typed::value_of<1>(normal);
+      *z_n_out = typed::value_of<2>(normal);
     }
   }
 }
@@ -184,16 +194,17 @@ inline
 std::string getFrameId(const sensor_msgs::msg::Imu & p) {return p.header.frame_id;}
 
 /**
-* Transforms a covariance array from one frame to another
+* Transforms a covariance array from one frame to another: R Σ R⁻¹, the elements of the vector
+* sharing the unit `Element`, a ratio by default.
 */
+template<typename Element = tf2::impl::typed_sensor::Quantity<mp_units::one>>
 inline
 void transformCovariance(
   const std::array<double, 9> & in, std::array<double, 9> & out,
   Eigen::Quaternion<double> r)
 {
-  Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>> cov_in(in.data());
-  Eigen::Map<Eigen::Matrix<double, 3, 3, Eigen::RowMajor>> cov_out(out.data());
-  cov_out = r * cov_in * r.inverse();
+  out = tf2::impl::typed_sensor::rotate_covariance<Element>(
+    in, r.toRotationMatrix(), r.inverse().toRotationMatrix());
 }
 
 /**
@@ -213,25 +224,33 @@ void doTransform(
     t_in.transform.rotation.x,
     t_in.transform.rotation.y,
     t_in.transform.rotation.z);
-  Eigen::Transform<double, 3, Eigen::Affine> t(r);
+  namespace typed = tf2::impl::typed_sensor;
+  const Eigen::Matrix3d basis = r.toRotationMatrix();
 
-  Eigen::Vector3d vel = t * Eigen::Vector3d(
-      imu_in.angular_velocity.x, imu_in.angular_velocity.y, imu_in.angular_velocity.z);
+  // the angular velocity [rad/s, the angle a ratio] and its covariance
+  const typed::Vector<typed::AngularSpeed> vel{
+    typed::rotation_of<typed::Rotation<typed::AngularSpeed>>(basis) *
+    typed::vector_of<typed::AngularSpeed>(
+      imu_in.angular_velocity.x, imu_in.angular_velocity.y, imu_in.angular_velocity.z)};
 
-  imu_out.angular_velocity.x = vel.x();
-  imu_out.angular_velocity.y = vel.y();
-  imu_out.angular_velocity.z = vel.z();
+  imu_out.angular_velocity.x = typed::value_of<0>(vel);
+  imu_out.angular_velocity.y = typed::value_of<1>(vel);
+  imu_out.angular_velocity.z = typed::value_of<2>(vel);
 
-  transformCovariance(imu_in.angular_velocity_covariance, imu_out.angular_velocity_covariance, r);
+  transformCovariance<typed::AngularSpeed>(
+    imu_in.angular_velocity_covariance, imu_out.angular_velocity_covariance, r);
 
-  Eigen::Vector3d accel = t * Eigen::Vector3d(
-      imu_in.linear_acceleration.x, imu_in.linear_acceleration.y, imu_in.linear_acceleration.z);
+  // the linear acceleration [m/s²] and its covariance
+  const typed::Vector<typed::Acceleration> accel{
+    typed::rotation_of<typed::Rotation<typed::Acceleration>>(basis) *
+    typed::vector_of<typed::Acceleration>(
+      imu_in.linear_acceleration.x, imu_in.linear_acceleration.y, imu_in.linear_acceleration.z)};
 
-  imu_out.linear_acceleration.x = accel.x();
-  imu_out.linear_acceleration.y = accel.y();
-  imu_out.linear_acceleration.z = accel.z();
+  imu_out.linear_acceleration.x = typed::value_of<0>(accel);
+  imu_out.linear_acceleration.y = typed::value_of<1>(accel);
+  imu_out.linear_acceleration.z = typed::value_of<2>(accel);
 
-  transformCovariance(
+  transformCovariance<typed::Acceleration>(
     imu_in.linear_acceleration_covariance, imu_out.linear_acceleration_covariance, r);
 
   // Orientation expresses attitude of the new frame_id in a fixed world frame.
@@ -303,16 +322,20 @@ void doTransform(
     t_in.transform.rotation.x,
     t_in.transform.rotation.y,
     t_in.transform.rotation.z);
-  Eigen::Transform<double, 3, Eigen::Affine> t(r);
+  namespace typed = tf2::impl::typed_sensor;
 
-  Eigen::Vector3d mag = t * Eigen::Vector3d(
-      mag_in.magnetic_field.x, mag_in.magnetic_field.y, mag_in.magnetic_field.z);
+  // the magnetic field [T] and its covariance
+  const typed::Vector<typed::MagneticFluxDensity> mag{
+    typed::rotation_of<typed::Rotation<typed::MagneticFluxDensity>>(r.toRotationMatrix()) *
+    typed::vector_of<typed::MagneticFluxDensity>(
+      mag_in.magnetic_field.x, mag_in.magnetic_field.y, mag_in.magnetic_field.z)};
 
-  mag_out.magnetic_field.x = mag.x();
-  mag_out.magnetic_field.y = mag.y();
-  mag_out.magnetic_field.z = mag.z();
+  mag_out.magnetic_field.x = typed::value_of<0>(mag);
+  mag_out.magnetic_field.y = typed::value_of<1>(mag);
+  mag_out.magnetic_field.z = typed::value_of<2>(mag);
 
-  transformCovariance(mag_in.magnetic_field_covariance, mag_out.magnetic_field_covariance, r);
+  transformCovariance<typed::MagneticFluxDensity>(
+    mag_in.magnetic_field_covariance, mag_out.magnetic_field_covariance, r);
 }
 
 inline

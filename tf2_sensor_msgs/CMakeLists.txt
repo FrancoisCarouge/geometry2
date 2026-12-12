@@ -31,6 +31,9 @@ find_package(geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
+find_package(mp-units REQUIRED)
+find_package(fcarouge-typed-linear-algebra REQUIRED)
+find_package(fcarouge-sparse-linear-algebra REQUIRED)
 
 ament_python_install_package(${PROJECT_NAME})
 
@@ -44,6 +47,9 @@ target_link_libraries(${PROJECT_NAME} INTERFACE
   sensor_msgs::sensor_msgs
   tf2::tf2
   tf2_ros::tf2_ros
+  mp-units::mp-units
+  fcarouge-typed-linear-algebra::tlinalg
+  fcarouge-sparse-linear-algebra::slinalg
 )
 
 if(TARGET Eigen3::Eigen)
@@ -75,6 +81,9 @@ if(BUILD_TESTING)
       rclcpp::rclcpp
       tf2::tf2
       tf2_ros::tf2_ros
+      mp-units::mp-units
+      fcarouge-typed-linear-algebra::tlinalg
+      fcarouge-sparse-linear-algebra::slinalg
     )
     if(TARGET Eigen3::Eigen)
       # TODO(sloretz) require target to exist when https://github.com/ros2/choco-packages/issues/19 is addressed
@@ -94,6 +103,9 @@ if(BUILD_TESTING)
     tf2::tf2
     tf2_geometry_msgs::tf2_geometry_msgs
     tf2_ros::tf2_ros
+    mp-units::mp-units
+    fcarouge-typed-linear-algebra::tlinalg
+    fcarouge-sparse-linear-algebra::slinalg
   )
 endif()
 
@@ -107,6 +119,9 @@ ament_export_dependencies(
   "sensor_msgs"
   "tf2"
   "tf2_ros"
+  "mp-units"
+  "fcarouge-typed-linear-algebra"
+  "fcarouge-sparse-linear-algebra"
 )
 
 ament_package()
